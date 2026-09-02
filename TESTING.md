@@ -28,7 +28,8 @@ Required keys in `.env`:
 
 ```dotenv
 Z_AI_API_KEY=...          # GLM-OCR MaaS API (Z.AI cloud)
-OPENAI_API_KEY=sk-...     # OpenAI (captioning + embeddings + reranking)
+OPENROUTER_API_KEY=sk-or-v1-...  # OpenRouter (captioning + generation + reranking)
+OPENAI_API_KEY=sk-...     # OpenAI embeddings (optional if using Gemini)
 ```
 
 Optional (pick a reranker backend):

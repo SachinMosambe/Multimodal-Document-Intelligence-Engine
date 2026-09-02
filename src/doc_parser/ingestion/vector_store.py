@@ -171,6 +171,7 @@ class QdrantDocumentStore:
         settings: Settings,
         top_k: int = 10,
         filter_modality: str | None = None,
+        collection_name: str | None = None,
     ) -> list[dict]:
         """Hybrid dense + sparse search with RRF fusion.
 
@@ -181,10 +182,12 @@ class QdrantDocumentStore:
             top_k: Number of results to return.
             filter_modality: If set, restrict results to this modality
                 ("text", "image", "table", "formula").
+            collection_name: Override the store's default collection.
 
         Returns:
             List of payload dicts from matching points, ordered by relevance.
         """
+        target = collection_name or self._collection
         # Embed the query using the configured provider
         query_dense = (await embedder.embed([query_text]))[0]
         query_sparse = compute_sparse_vectors([query_text])[0]
@@ -198,7 +201,7 @@ class QdrantDocumentStore:
             )
 
         results = await self._client.query_points(
-            collection_name=self._collection,
+            collection_name=target,
             prefetch=[
                 Prefetch(query=query_dense, using="text_dense", limit=top_k * 2),
                 Prefetch(query=query_sparse, using="bm25_sparse", limit=top_k * 2),
@@ -210,3 +213,59 @@ class QdrantDocumentStore:
         )
 
         return [point.payload for point in results.points]  # type: ignore[misc]
+
+    async def collection_overview(self, collection_name: str | None = None) -> dict:
+        """Aggregate documents and modality counts for a collection.
+
+        Args:
+            collection_name: Collection to inspect. Defaults to the store collection.
+
+        Returns:
+            Dict with name, points_count, documents, and modality_counts.
+        """
+        from collections import Counter, defaultdict
+
+        name = collection_name or self._collection
+        info = await self._client.get_collection(name)
+        points_count = int(info.points_count or 0)
+
+        by_source: dict[str, dict] = defaultdict(
+            lambda: {"chunks": 0, "pages": set(), "modalities": Counter()}
+        )
+        modalities: Counter[str] = Counter()
+        offset = None
+        while True:
+            records, offset = await self._client.scroll(
+                collection_name=name,
+                limit=256,
+                offset=offset,
+                with_payload=["source_file", "modality", "page"],
+                with_vectors=False,
+            )
+            for record in records:
+                payload = record.payload or {}
+                source = str(payload.get("source_file") or "unknown")
+                modality = str(payload.get("modality") or "text")
+                page = int(payload.get("page") or 0)
+                by_source[source]["chunks"] += 1
+                by_source[source]["pages"].add(page)
+                by_source[source]["modalities"][modality] += 1
+                modalities[modality] += 1
+            if offset is None:
+                break
+
+        documents = [
+            {
+                "source_file": source,
+                "chunks": data["chunks"],
+                "pages": len(data["pages"]),
+                "modalities": dict(data["modalities"]),
+            }
+            for source, data in sorted(by_source.items())
+        ]
+        return {
+            "name": name,
+            "points_count": points_count,
+            "documents": documents,
+            "modality_counts": dict(modalities),
+        }

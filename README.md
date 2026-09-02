@@ -520,19 +520,21 @@ All settings are loaded from `.env` via pydantic-settings — validated at start
 |----------|----------|---------|-------------|
 | `PARSER_BACKEND` | No | `cloud` | Parser backend: `cloud` (Z.AI MaaS) \| `ollama` (local Ollama) |
 | `Z_AI_API_KEY` | Yes* | — | Z.AI cloud API key (required when `PARSER_BACKEND=cloud`) |
-| `OPENAI_API_KEY` | Yes† | — | OpenAI key — captioning, generation, and embeddings |
-| `OPENAI_LLM_MODEL` | No | `gpt-5.4-mini` | LLM model for generation |
+| `OPENAI_API_KEY` | No‡ | — | OpenAI key — embeddings (and LLM if `LLM_PROVIDER=openai`) |
+| `LLM_PROVIDER` | No | `openrouter` | Chat LLM gateway: `openrouter` \| `openai` |
+| `LLM_MODEL` | No | `openrouter/free` | OpenRouter free-model router (failover across free vision models) |
+| `OPENROUTER_API_KEY` | Yes§ | — | OpenRouter key for captioning, generation, and LLM reranking |
 | `EMBEDDING_PROVIDER` | No | `openai` | `openai` \| `gemini` |
 | `EMBEDDING_MODEL` | No | `text-embedding-3-large` | Embedding model name |
 | `EMBEDDING_DIMENSIONS` | No | `3072` | Vector size (1536 for `text-embedding-3-small`) |
-| `GEMINI_API_KEY` | No‡ | — | Required when `EMBEDDING_PROVIDER=gemini` |
+| `GEMINI_API_KEY` | No¶ | — | Required when `EMBEDDING_PROVIDER=gemini` |
 | `QDRANT_URL` | No | `http://localhost:6333` | Qdrant server URL |
 | `QDRANT_API_KEY` | No | — | Qdrant Cloud API key |
 | `QDRANT_COLLECTION_NAME` | No | `documents` | Collection name |
 | `RERANKER_BACKEND` | No | `openai` | `openai` \| `jina` \| `bge` \| `qwen` |
 | `RERANKER_TOP_N` | No | `5` | Results to keep after re-ranking |
 | `JINA_API_KEY` | No | — | Required when `RERANKER_BACKEND=jina` |
-| `IMAGE_CAPTION_ENABLED` | No | `true` | GPT-5.4-mini captioning during ingestion |
+| `IMAGE_CAPTION_ENABLED` | No | `true` | LLM captioning of figures/tables during ingestion |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG` · `INFO` · `WARNING` |
 | `LOG_JSON` | No | `false` | JSON-lines output for log aggregators |
 | `OUTPUT_DIR` | No | `./output` | Default output directory |
@@ -541,8 +543,9 @@ All settings are loaded from `.env` via pydantic-settings — validated at start
 | `API_WORKERS` | No | `1` | Uvicorn worker count |
 
 \* `Z_AI_API_KEY` not required when `PARSER_BACKEND=ollama`
-† `OPENAI_API_KEY` always required for GPT-5.4-mini captioning and re-ranking
-‡ `GEMINI_API_KEY` only required when `EMBEDDING_PROVIDER=gemini`; also install `.[gemini]`
+‡ `OPENAI_API_KEY` required when `EMBEDDING_PROVIDER=openai` or `LLM_PROVIDER=openai`
+§ `OPENROUTER_API_KEY` required when `LLM_PROVIDER=openrouter` (default). Get a free key at https://openrouter.ai/keys
+¶ `GEMINI_API_KEY` only required when `EMBEDDING_PROVIDER=gemini`; also install `.[gemini]`
 
 ---
 

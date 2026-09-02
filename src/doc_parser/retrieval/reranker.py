@@ -8,10 +8,11 @@ Pipeline position:
     LLM generation
 
 Supported backends (controlled by ``RERANKER_BACKEND`` env var):
-    - ``openai``  – GPT-5.4-mini as async cross-encoder (default, no extra deps)
+    - ``openai``  – OpenAI-compatible LLM as async cross-encoder (OpenRouter / Ollama)
     - ``jina``    – Jina Reranker M0 cloud API (multimodal, needs JINA_API_KEY)
     - ``bge``     – BAAI/bge-reranker-v2-minicpm-layerwise (local, fast, text-only)
     - ``qwen``    – Qwen3-VL-Reranker-2B (local, multimodal, heavier)
+    - ``hf``      – MiniLM cross-encoder (local, fastest CPU rerank)
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 
 import httpx
-from openai import AsyncOpenAI
+
+from doc_parser.llm import build_llm_client, get_llm_model, llm_request_extras
 
 if TYPE_CHECKING:
     from doc_parser.config import Settings
@@ -65,14 +67,14 @@ class BaseReranker(ABC):
 
 
 class OpenAIReranker(BaseReranker):
-    """Re-rank using GPT-5.4-mini as an async cross-encoder.
+    """Re-rank using an OpenAI-compatible chat model as an async cross-encoder.
+
+    Defaults to OpenRouter ``openrouter/free``, which routes across free models
+    and keeps vision scoring when the request includes an image.
 
     Scores each (query, chunk) pair via a short prompt, firing all candidates
     in parallel with ``asyncio.gather``.  Image chunks pass ``image_base64``
     inline as a vision message.  Text-only chunks use a text-only message.
-
-    Cost: ~$0.03–0.10 per re-rank call (20 candidates).
-    Latency: ~800ms–2s (parallel async).
     """
 
     _SCORE_PROMPT = (
@@ -82,11 +84,9 @@ class OpenAIReranker(BaseReranker):
     )
 
     def __init__(self, settings: Settings) -> None:
-        api_key = (
-            settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
-        )
-        self._client = AsyncOpenAI(api_key=api_key)
-        self._model = "gpt-5.4-mini"
+        self._client = build_llm_client(settings)
+        self._model = get_llm_model(settings)
+        self._extras = llm_request_extras(settings)
 
     async def _score_one(self, query: str, candidate: dict[str, Any]) -> float:
         """Return a relevance score in [1, 10] for one candidate."""
@@ -125,6 +125,7 @@ class OpenAIReranker(BaseReranker):
                 messages=messages,  # type: ignore[arg-type]
                 temperature=0.0,
                 max_completion_tokens=4,
+                **self._extras,
             )
             raw = (response.choices[0].message.content or "").strip()
             return float(raw)
@@ -376,6 +377,46 @@ class QwenVLReranker(BaseReranker):
         return scored[:top_n]
 
 
+class HuggingFaceReranker(BaseReranker):
+    """Re-rank using a local MiniLM cross-encoder (fast, text-only).
+
+    Uses captions for image chunks. Requires: ``uv pip install 'doc-parser[local]'``.
+    """
+
+    _MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+    def __init__(self, settings: Settings) -> None:  # noqa: ARG002
+        try:
+            from sentence_transformers import CrossEncoder
+        except ImportError as exc:
+            raise ImportError(
+                "HuggingFace reranker requires sentence-transformers. "
+                "Install with: uv pip install 'doc-parser[local]'"
+            ) from exc
+
+        logger.info("Loading HuggingFace reranker: %s", self._MODEL_NAME)
+        self._model = CrossEncoder(self._MODEL_NAME)
+
+    def _score_sync(self, pairs: list[list[str]]) -> list[float]:
+        scores = self._model.predict(pairs, convert_to_numpy=True)
+        return [float(score) for score in scores]
+
+    async def rerank(
+        self,
+        query: str,
+        candidates: list[dict[str, Any]],
+        top_n: int = 5,
+    ) -> list[dict[str, Any]]:
+        pairs = [[query, (c.get("text") or "")[:2000]] for c in candidates]
+        loop = asyncio.get_running_loop()
+        scores = await loop.run_in_executor(None, self._score_sync, pairs)
+        scored = [
+            {**c, "rerank_score": score} for c, score in zip(candidates, scores, strict=False)
+        ]
+        scored.sort(key=lambda x: x["rerank_score"], reverse=True)
+        return scored[:top_n]
+
+
 # ── Factory ───────────────────────────────────────────────────────────────────
 
 _BACKENDS: dict[str, type[BaseReranker]] = {
@@ -383,6 +424,7 @@ _BACKENDS: dict[str, type[BaseReranker]] = {
     "jina": JinaReranker,
     "bge": BGEReranker,
     "qwen": QwenVLReranker,
+    "hf": HuggingFaceReranker,
 }
 
 
@@ -391,7 +433,7 @@ def get_reranker(settings: Settings) -> BaseReranker:
 
     Args:
         settings: Application settings.  ``settings.reranker_backend`` must be
-            one of ``"openai"``, ``"jina"``, ``"bge"``, or ``"qwen"``.
+            one of ``"openai"``, ``"jina"``, ``"bge"``, ``"qwen"``, or ``"hf"``.
 
     Returns:
         A :class:`BaseReranker` instance ready to call :meth:`~BaseReranker.rerank`.

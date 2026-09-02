@@ -19,6 +19,8 @@ class SearchRequest(BaseModel):
         None, description='Restrict to modality: "text" | "image" | "table" | "formula".'
     )
     rerank: bool = Field(True, description="If False, return raw Qdrant results without reranking.")
+    collection: str | None = Field(None, description="Override Qdrant collection name.")
+    include_images: bool = Field(False, description="Include image_base64 on visual chunks.")
 
 
 class IngestRequest(BaseModel):
@@ -28,7 +30,7 @@ class IngestRequest(BaseModel):
     collection: str | None = Field(None, description="Override collection name from settings.")
     overwrite: bool = Field(False, description="If True, recreate the collection before ingesting.")
     max_chunk_tokens: int = Field(512, ge=64, le=4096, description="Max tokens per text chunk.")
-    caption: bool = Field(True, description="Run GPT-5.4-mini captioning on image chunks.")
+    caption: bool = Field(True, description="Run LLM captioning on image chunks.")
 
 
 # ── Response models ────────────────────────────────────────────────────────────
@@ -77,6 +79,12 @@ class HealthResponse(BaseModel):
     qdrant: str
     openai: str
     reranker_backend: str
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    parser_backend: str | None = None
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
+    collection: str | None = None
 
 
 class CollectionsResponse(BaseModel):
@@ -97,6 +105,7 @@ class GenerateRequest(BaseModel):
     rerank: bool = Field(True, description="If False, use raw Qdrant results.")
     system_prompt: str | None = Field(None, description="Override default RAG system prompt.")
     max_completion_tokens: int = Field(1024, ge=64, le=4096, description="Max tokens in LLM response.")
+    collection: str | None = Field(None, description="Override Qdrant collection name.")
 
 
 class GenerateResponse(BaseModel):
@@ -115,3 +124,53 @@ class DeleteCollectionResponse(BaseModel):
     collection: str
     deleted: bool
     message: str
+
+
+class DocumentSummary(BaseModel):
+    """Aggregated stats for a single source file inside a collection."""
+
+    source_file: str
+    chunks: int
+    pages: int
+    modalities: dict[str, int]
+
+
+class CollectionOverview(BaseModel):
+    """Document-level view of a Qdrant collection."""
+
+    name: str
+    points_count: int
+    documents: list[DocumentSummary]
+    modality_counts: dict[str, int]
+
+
+class ParsedElementOut(BaseModel):
+    """A layout element returned by POST /parse/file."""
+
+    label: str
+    text: str
+    bbox: list[float]
+    score: float
+    reading_order: int
+
+
+class ParsedPageOut(BaseModel):
+    """One parsed page with an optional preview image."""
+
+    page_num: int
+    markdown: str
+    width: int
+    height: int
+    image_base64: str | None = None
+    elements: list[ParsedElementOut]
+
+
+class ParseResponse(BaseModel):
+    """Response body for POST /parse/file."""
+
+    source_file: str
+    total_pages: int
+    total_elements: int
+    full_markdown: str
+    pages: list[ParsedPageOut]
+    latency_ms: float

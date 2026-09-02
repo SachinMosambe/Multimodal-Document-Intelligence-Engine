@@ -49,7 +49,7 @@ def _parse_args() -> argparse.Namespace:
         "--backend",
         type=str,
         default=None,
-        choices=["openai", "jina", "bge", "qwen"],
+        choices=["openai", "jina", "bge", "qwen", "hf"],
         help="Re-ranker backend to use (overrides RERANKER_BACKEND from .env).",
     )
     parser.add_argument(

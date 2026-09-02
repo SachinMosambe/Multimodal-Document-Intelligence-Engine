@@ -169,7 +169,66 @@ class GeminiEmbedder(BaseEmbedder):
         return await loop.run_in_executor(None, self._embed_sync, texts)
 
 
-_PROVIDERS: dict[str, type[BaseEmbedder]] = {"openai": OpenAIEmbedder, "gemini": GeminiEmbedder}
+class HuggingFaceEmbedder(BaseEmbedder):
+    """Local SentenceTransformer embedder (default: BAAI/bge-small-en-v1.5)."""
+
+    def __init__(self, settings: Settings) -> None:
+        try:
+            from sentence_transformers import SentenceTransformer
+        except ImportError as exc:
+            raise ImportError(
+                "sentence-transformers is required for HuggingFace embeddings. "
+                "Install with: uv pip install 'doc-parser[local]'"
+            ) from exc
+
+        self._model_name = settings.embedding_model or "BAAI/bge-small-en-v1.5"
+        logger.info("Loading HuggingFace embedding model: %s", self._model_name)
+        self._model = SentenceTransformer(self._model_name)
+
+    def _embed_sync(self, texts: list[str]) -> list[list[float]]:
+        sanitised = [t if t.strip() else "[empty]" for t in texts]
+        vectors = self._model.encode(
+            sanitised,
+            batch_size=32,
+            normalize_embeddings=True,
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        )
+        return [vector.tolist() for vector in vectors]
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, self._embed_sync, texts)
+
+
+class OllamaEmbedder(BaseEmbedder):
+    """Embedder backed by a local Ollama embedding model (default: nomic-embed-text)."""
+
+    def __init__(self, settings: Settings) -> None:
+        base_url = getattr(settings, "ollama_base_url", None) or "http://localhost:11434/v1"
+        self._client = AsyncOpenAI(api_key="ollama", base_url=base_url)
+        self._model = settings.embedding_model or "nomic-embed-text"
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        sanitised = [t if t.strip() else "[empty]" for t in texts]
+        all_embeddings: list[list[float]] = []
+        batch_size = 32
+        for i in range(0, len(sanitised), batch_size):
+            batch = sanitised[i : i + batch_size]
+            response = await self._client.embeddings.create(
+                model=self._model,
+                input=batch,
+            )
+            all_embeddings.extend(item.embedding for item in response.data)
+        return all_embeddings
+
+
+_PROVIDERS: dict[str, type[BaseEmbedder]] = {
+    "openai": OpenAIEmbedder,
+    "gemini": GeminiEmbedder,
+    "huggingface": HuggingFaceEmbedder,
+    "ollama": OllamaEmbedder,
+}
 
 
 def get_embedder(settings: Settings) -> BaseEmbedder:

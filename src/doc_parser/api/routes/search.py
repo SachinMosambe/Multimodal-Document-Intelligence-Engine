@@ -38,6 +38,7 @@ async def search(req: SearchRequest) -> SearchResponse:
             settings=settings,
             top_k=req.top_k,
             filter_modality=req.filter_modality,
+            collection_name=req.collection,
         )
     except Exception as exc:
         logger.exception("Search failed: {}", exc)
@@ -72,7 +73,7 @@ async def search(req: SearchRequest) -> SearchResponse:
             is_atomic=c.get("is_atomic", False),
             caption=c.get("caption"),
             rerank_score=c.get("rerank_score"),
-            # image_base64 omitted by default (large payload)
+            image_base64=c.get("image_base64") if req.include_images else None,
         )
         for c in candidates
     ]

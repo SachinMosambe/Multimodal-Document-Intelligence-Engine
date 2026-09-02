@@ -6,10 +6,12 @@ from pydantic import ValidationError
 
 from doc_parser.api.schemas import (
     ChunkResult,
+    CollectionOverview,
     CollectionsResponse,
     HealthResponse,
     IngestRequest,
     IngestResponse,
+    ParseResponse,
     SearchRequest,
     SearchResponse,
 )
@@ -23,6 +25,8 @@ def test_search_request_defaults() -> None:
     assert req.top_n is None
     assert req.filter_modality is None
     assert req.rerank is True
+    assert req.collection is None
+    assert req.include_images is False
 
 
 def test_search_request_custom_values() -> None:
@@ -170,3 +174,27 @@ def test_collections_response() -> None:
 def test_collections_response_empty() -> None:
     resp = CollectionsResponse(collections=[])
     assert resp.collections == []
+
+
+def test_collection_overview() -> None:
+    overview = CollectionOverview(
+        name="documents",
+        points_count=12,
+        documents=[],
+        modality_counts={"text": 10, "table": 2},
+    )
+    assert overview.points_count == 12
+    assert overview.modality_counts["table"] == 2
+
+
+def test_parse_response_empty_pages() -> None:
+    resp = ParseResponse(
+        source_file="paper.pdf",
+        total_pages=0,
+        total_elements=0,
+        full_markdown="",
+        pages=[],
+        latency_ms=12.5,
+    )
+    assert resp.source_file == "paper.pdf"
+    assert resp.pages == []

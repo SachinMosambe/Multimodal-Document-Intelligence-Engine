@@ -5,12 +5,14 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
 from doc_parser.api.middleware import LoggingMiddleware
 from doc_parser.api.routes.generate import router as generate_router
 from doc_parser.api.routes.health import router as health_router
 from doc_parser.api.routes.ingest import router as ingest_router
+from doc_parser.api.routes.parse import router as parse_router
 from doc_parser.api.routes.search import router as search_router
 from doc_parser.config import get_settings
 from doc_parser.logging_config import setup_logging
@@ -33,15 +35,25 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 def create_app() -> FastAPI:
     """Construct and return the FastAPI application."""
+    settings = get_settings()
+    origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
     app = FastAPI(
-        title="doc-parser RAG API",
+        title="Tessera RAG API",
         description="Multimodal RAG pipeline: PDF ingestion, hybrid search, and reranking.",
         version="0.1.0",
         lifespan=lifespan,
     )
     app.add_middleware(LoggingMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.include_router(health_router, tags=["health"])
     app.include_router(ingest_router, prefix="/ingest", tags=["ingest"])
+    app.include_router(parse_router, prefix="/parse", tags=["parse"])
     app.include_router(search_router, prefix="/search", tags=["search"])
     app.include_router(generate_router, prefix="/generate", tags=["generate"])
     return app

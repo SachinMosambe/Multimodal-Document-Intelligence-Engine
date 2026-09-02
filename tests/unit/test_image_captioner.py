@@ -66,6 +66,19 @@ class TestParseTableJsonResponse:
         assert caption == raw_ocr
         assert text == raw_ocr
 
+    def test_fenced_json_is_parsed(self):
+        raw_ocr = "original table text"
+        payload = {
+            "num_columns": 2,
+            "num_rows": 1,
+            "markdown_table": "| col1 | col2 |\n|---|---|\n| val1 | val2 |",
+            "summary": "A fenced table.",
+        }
+        json_str = "```json\n" + json.dumps(payload) + "\n```"
+        caption, text = _parse_table_json_response(raw_ocr, json_str)
+        assert "| val1 | val2 |" in caption
+        assert text == "A fenced table."
+
     def test_missing_markdown_uses_raw_for_caption(self):
         raw_ocr = "original table text"
         json_str = json.dumps({

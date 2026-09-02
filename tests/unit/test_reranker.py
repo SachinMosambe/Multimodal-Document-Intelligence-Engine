@@ -22,11 +22,17 @@ def _make_settings(
     settings = MagicMock()
     settings.reranker_backend = backend
     settings.reranker_top_n = top_n
-    # openai_api_key is a SecretStr-like mock
     openai_secret = MagicMock()
     openai_secret.get_secret_value.return_value = openai_key
     settings.openai_api_key = openai_secret
-    # jina_api_key
+    settings.llm_provider = "openrouter"
+    settings.llm_model = "openrouter/free"
+    settings.openai_llm_model = "openrouter/free"
+    settings.openrouter_api_key = openai_secret
+    settings.openrouter_base_url = "https://openrouter.ai/api/v1"
+    settings.openrouter_http_referer = "http://localhost"
+    settings.openrouter_app_title = "test"
+    settings.openrouter_fallback_models = ""
     if jina_key is not None:
         jina_secret = MagicMock()
         jina_secret.get_secret_value.return_value = jina_key
@@ -79,6 +85,17 @@ class TestGetReranker:
         reranker = get_reranker(settings)
         assert isinstance(reranker, JinaReranker)
 
+    def test_returns_hf_reranker(self):
+        from unittest.mock import MagicMock, patch
+
+        from doc_parser.retrieval.reranker import HuggingFaceReranker, get_reranker
+
+        settings = _make_settings(backend="hf")
+        mock_st = MagicMock()
+        with patch.dict("sys.modules", {"sentence_transformers": mock_st}):
+            reranker = get_reranker(settings)
+        assert isinstance(reranker, HuggingFaceReranker)
+
     def test_raises_on_unknown_backend(self):
         from doc_parser.retrieval.reranker import get_reranker
 
@@ -110,7 +127,7 @@ class TestOpenAIReranker:
         mock_response = MagicMock()
         mock_response.choices = [mock_choice]
 
-        with patch("doc_parser.retrieval.reranker.AsyncOpenAI") as mock_cls:
+        with patch("doc_parser.retrieval.reranker.build_llm_client") as mock_cls:
             mock_openai = AsyncMock()
             mock_openai.chat.completions.create = AsyncMock(return_value=mock_response)
             mock_cls.return_value = mock_openai
@@ -133,7 +150,7 @@ class TestOpenAIReranker:
         mock_response = MagicMock()
         mock_response.choices = [mock_choice]
 
-        with patch("doc_parser.retrieval.reranker.AsyncOpenAI") as mock_cls:
+        with patch("doc_parser.retrieval.reranker.build_llm_client") as mock_cls:
             mock_openai = AsyncMock()
             mock_openai.chat.completions.create = AsyncMock(return_value=mock_response)
             mock_cls.return_value = mock_openai
@@ -162,7 +179,7 @@ class TestOpenAIReranker:
             resp.choices = [choice]
             mock_responses.append(resp)
 
-        with patch("doc_parser.retrieval.reranker.AsyncOpenAI") as mock_cls:
+        with patch("doc_parser.retrieval.reranker.build_llm_client") as mock_cls:
             mock_openai = AsyncMock()
             mock_openai.chat.completions.create = AsyncMock(side_effect=mock_responses)
             mock_cls.return_value = mock_openai
@@ -191,7 +208,7 @@ class TestOpenAIReranker:
             resp.choices = [choice]
             return resp
 
-        with patch("doc_parser.retrieval.reranker.AsyncOpenAI") as mock_cls:
+        with patch("doc_parser.retrieval.reranker.build_llm_client") as mock_cls:
             mock_openai = AsyncMock()
             mock_openai.chat.completions.create = fake_create
             mock_cls.return_value = mock_openai
@@ -219,7 +236,7 @@ class TestOpenAIReranker:
         mock_response = MagicMock()
         mock_response.choices = [mock_choice]
 
-        with patch("doc_parser.retrieval.reranker.AsyncOpenAI") as mock_cls:
+        with patch("doc_parser.retrieval.reranker.build_llm_client") as mock_cls:
             mock_openai = AsyncMock()
             mock_openai.chat.completions.create = AsyncMock(return_value=mock_response)
             mock_cls.return_value = mock_openai

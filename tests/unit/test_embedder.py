@@ -346,6 +346,34 @@ class TestGetEmbedder:
 
         assert isinstance(result, GeminiEmbedder)
 
+    def test_returns_huggingface_embedder_for_huggingface_provider(self):
+        from unittest.mock import MagicMock, patch
+
+        from doc_parser.ingestion.embedder import HuggingFaceEmbedder, get_embedder
+
+        settings = MagicMock()
+        settings.embedding_provider = "huggingface"
+        settings.embedding_model = "BAAI/bge-small-en-v1.5"
+
+        mock_st = MagicMock()
+        with patch.dict("sys.modules", {"sentence_transformers": mock_st}):
+            result = get_embedder(settings)
+        assert isinstance(result, HuggingFaceEmbedder)
+
+    def test_returns_ollama_embedder_for_ollama_provider(self):
+        from unittest.mock import MagicMock, patch
+
+        from doc_parser.ingestion.embedder import OllamaEmbedder, get_embedder
+
+        settings = MagicMock()
+        settings.embedding_provider = "ollama"
+        settings.embedding_model = "nomic-embed-text"
+        settings.ollama_base_url = "http://localhost:11434/v1"
+
+        with patch("doc_parser.ingestion.embedder.AsyncOpenAI", return_value=MagicMock()):
+            result = get_embedder(settings)
+        assert isinstance(result, OllamaEmbedder)
+
     def test_raises_value_error_for_unknown_provider(self):
         """get_embedder raises ValueError for an unrecognised provider name."""
         from unittest.mock import MagicMock

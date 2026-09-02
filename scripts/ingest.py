@@ -42,7 +42,7 @@ def _parse_args() -> argparse.Namespace:
         "--no-captions",
         action="store_true",
         default=False,
-        help="Skip GPT-5.4-mini image captioning (faster, text-only ingestion).",
+        help="Skip LLM image captioning (faster, text-only ingestion).",
     )
     parser.add_argument(
         "--collection",
@@ -93,13 +93,10 @@ async def _ingest_file(
 
     Returns a summary dict with counts by modality.
     """
-    from openai import AsyncOpenAI
+    from doc_parser.llm import build_llm_client, get_llm_model
 
     settings = get_settings()
-    openai_key = (
-        settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
-    )
-    openai_client = AsyncOpenAI(api_key=openai_key)
+    openai_client = build_llm_client(settings)
     embedder = get_embedder(settings)
 
     task = progress.add_task(f"[cyan]{file_path.name}[/cyan]", total=None)
@@ -127,6 +124,7 @@ async def _ingest_file(
             chunks=all_chunks,
             pdf_path=file_path,
             client=openai_client,
+            model=get_llm_model(settings),
         )
 
     # Step 4: Embed (dense + sparse)

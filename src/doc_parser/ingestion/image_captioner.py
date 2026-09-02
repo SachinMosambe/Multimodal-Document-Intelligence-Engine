@@ -1,5 +1,5 @@
 """Multimodal chunk enricher: generates structured descriptions for images, tables,
-formulas, and algorithms via GPT-5.4-mini  to improve embedding quality for retrieval."""
+formulas, and algorithms via an OpenAI-compatible LLM to improve retrieval."""
 from __future__ import annotations
 
 import asyncio
@@ -10,10 +10,12 @@ import logging
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from openai import AsyncOpenAI
 
 from doc_parser.chunker import Chunk
+from doc_parser.llm import DEFAULT_FREE_MODEL
 from doc_parser.utils.pdf_utils import pdf_page_to_image
 
 logger = logging.getLogger(__name__)
@@ -99,10 +101,48 @@ Use the variable names and terminology from the algorithm itself.\
 """
 
 
-# ── Response parsers ──────────────────────────────────────────────────────────
+def _extract_json_payload(text: str) -> str:
+    """Strip markdown fences and isolate the first JSON object if present."""
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return cleaned[start : end + 1]
+    return cleaned
+
+
+async def _chat_complete(
+    client: AsyncOpenAI,
+    *,
+    model: str,
+    messages: list[dict[str, Any]],
+    max_completion_tokens: int,
+    json_mode: bool = False,
+) -> str:
+    """Call chat completions, optionally retrying without JSON mode."""
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "max_completion_tokens": max_completion_tokens,
+        "temperature": 0.0,
+    }
+    if json_mode:
+        try:
+            response = await client.chat.completions.create(
+                **kwargs,
+                response_format={"type": "json_object"},
+            )
+            return (response.choices[0].message.content or "").strip()
+        except Exception:
+            logger.info("JSON response_format unsupported; retrying as plain text")
+    response = await client.chat.completions.create(**kwargs)
+    return (response.choices[0].message.content or "").strip()
 
 def _parse_image_response(text: str) -> tuple[str, str]:
-    """Return (short_caption, full_structured_text) from a GPT-5.4-mini  image response."""
+    """Return (short_caption, full_structured_text) from an image-caption LLM response."""
     caption = ""
     for line in text.splitlines():
         stripped = line.strip()
@@ -128,7 +168,7 @@ def _parse_table_json_response(raw_ocr: str, json_str: str) -> tuple[str, str]:
         Falls back to raw OCR on parse failure.
     """
     try:
-        data = json.loads(json_str)
+        data = json.loads(_extract_json_payload(json_str))
     except (json.JSONDecodeError, TypeError):
         logger.warning("Table JSON parse failed, falling back to raw OCR")
         return raw_ocr, raw_ocr
@@ -270,18 +310,17 @@ async def _enrich_image_single(
                 "image_url": {"url": f"data:image/png;base64,{b64}"},
             })
 
-            response = await client.chat.completions.create(
+            response_text = await _chat_complete(
+                client,
                 model=model,
                 messages=[
                     {"role": "system", "content": _IMAGE_SYSTEM_PROMPT},
                     {"role": "user", "content": user_content},
                 ],
                 max_completion_tokens=_IMAGE_MAX_TOKENS,
-                temperature=0.0,
             )
 
-            raw_response = (response.choices[0].message.content or "").strip()
-            caption, full_text = _parse_image_response(raw_response)
+            caption, full_text = _parse_image_response(response_text)
 
             chunk.caption = caption
             chunk.text = full_text
@@ -319,7 +358,8 @@ async def _enrich_table_single(
             else:
                 table_text = raw
 
-            response = await client.chat.completions.create(
+            json_str = await _chat_complete(
+                client,
                 model=model,
                 messages=[
                     {"role": "system", "content": _TABLE_SYSTEM_PROMPT},
@@ -331,16 +371,13 @@ async def _enrich_table_single(
                     },
                 ],
                 max_completion_tokens=_TABLE_MAX_TOKENS,
-                temperature=0.0,
-                response_format={"type": "json_object"},
+                json_mode=True,
             )
-
-            json_str = (response.choices[0].message.content or "").strip()
             caption, text = _parse_table_json_response(raw, json_str)
 
             # Validate extraction completeness
             try:
-                data = json.loads(json_str)
+                data = json.loads(_extract_json_payload(json_str))
                 num_rows = data.get("num_rows", 0)
                 num_cols = data.get("num_columns", 0)
                 md_table = data.get("markdown_table", "")
@@ -384,7 +421,8 @@ async def _retry_table_extraction(
 ) -> tuple[str, str]:
     """Retry table extraction once with an explicit correction prompt."""
     try:
-        response = await client.chat.completions.create(
+        json_str = await _chat_complete(
+            client,
             model=model,
             messages=[
                 {"role": "system", "content": _TABLE_SYSTEM_PROMPT},
@@ -399,10 +437,8 @@ async def _retry_table_extraction(
                 },
             ],
             max_completion_tokens=_TABLE_MAX_TOKENS,
-            temperature=0.0,
-            response_format={"type": "json_object"},
+            json_mode=True,
         )
-        json_str = (response.choices[0].message.content or "").strip()
         return _parse_table_json_response(raw_ocr, json_str)
     except Exception:
         logger.warning("Table retry also failed, using raw OCR")
@@ -421,7 +457,8 @@ async def _enrich_formula_single(
         try:
             raw = chunk.text
 
-            response = await client.chat.completions.create(
+            enriched = await _chat_complete(
+                client,
                 model=model,
                 messages=[
                     {"role": "system", "content": _FORMULA_SYSTEM_PROMPT},
@@ -434,10 +471,7 @@ async def _enrich_formula_single(
                     },
                 ],
                 max_completion_tokens=350,
-                temperature=0.0,
             )
-
-            enriched = (response.choices[0].message.content or "").strip()
             chunk.caption, chunk.text = _parse_text_response(raw, enriched)
 
             # Also crop and store the visual for multimodal generation
@@ -467,7 +501,8 @@ async def _enrich_algorithm_single(
         try:
             raw = chunk.text
 
-            response = await client.chat.completions.create(
+            enriched = await _chat_complete(
+                client,
                 model=model,
                 messages=[
                     {"role": "system", "content": _ALGORITHM_SYSTEM_PROMPT},
@@ -480,10 +515,7 @@ async def _enrich_algorithm_single(
                     },
                 ],
                 max_completion_tokens=450,
-                temperature=0.0,
             )
-
-            enriched = (response.choices[0].message.content or "").strip()
             chunk.caption, chunk.text = _parse_text_response(raw, enriched)
 
             # Also crop and store the visual for multimodal generation
@@ -509,10 +541,10 @@ async def enrich_chunks(
     chunks: list[Chunk],
     pdf_path: Path,
     client: AsyncOpenAI,
-    model: str = "gpt-5.4-mini ",
+    model: str = DEFAULT_FREE_MODEL,
     max_concurrent: int = 5,
 ) -> list[Chunk]:
-    """Enrich all non-text chunks with GPT-5.4-mini  generated structured descriptions.
+    """Enrich all non-text chunks with LLM-generated structured descriptions.
 
     Dispatches by modality:
     - image   → structured TYPE / CAPTION / DETAIL / STRUCTURE description (vision call
@@ -530,7 +562,7 @@ async def enrich_chunks(
         chunks: All chunks from the document (mixed modalities).
         pdf_path: Path to the source PDF (used for image crop rendering).
         client: Authenticated AsyncOpenAI client.
-        model: OpenAI model to use for enrichment (default "gpt-5.4-mini ").
+        model: OpenAI-compatible model id (default OpenRouter free router).
         max_concurrent: Max concurrent API calls (shared semaphore across all modalities).
 
     Returns:
@@ -590,8 +622,13 @@ async def enrich_image_chunks(
     pdf_path: Path,
     client: AsyncOpenAI,
     max_concurrent: int = 5,
+    model: str = DEFAULT_FREE_MODEL,
 ) -> list[Chunk]:
     """Deprecated alias for enrich_chunks — kept for backward compatibility."""
     return await enrich_chunks(
-        chunks, pdf_path=pdf_path, client=client, max_concurrent=max_concurrent
+        chunks,
+        pdf_path=pdf_path,
+        client=client,
+        model=model,
+        max_concurrent=max_concurrent,
     )
