@@ -1,0 +1,2 @@
+streamlit>=1.56,<2
+pymupdf>=1.27.2,<2

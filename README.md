@@ -1,3 +1,5 @@
+[Deploy the free PDF and OCR app on Streamlit Community Cloud](community/README.md)
+
 <div align="center">
 
 # 🧠 MultiModal RAG Pipeline

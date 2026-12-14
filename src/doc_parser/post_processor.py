@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -37,7 +38,7 @@ PROMPT_MAP: dict[str, Any] = {
 }
 
 
-def assemble_markdown(elements: list[ElementLike]) -> str:
+def assemble_markdown(elements: Sequence[ElementLike]) -> str:
     """Convert a list of parsed elements into a Markdown string.
 
     Args:

@@ -159,7 +159,7 @@ def _parse_text_response(raw_original: str, enriched: str) -> tuple[str, str]:
     return raw_original, enriched.strip() if enriched.strip() else raw_original
 
 
-def _parse_table_json_response(raw_ocr: str, json_str: str) -> tuple[str, str]:
+def _parse_table_json_response(raw_ocr: str, json_str: str | None) -> tuple[str, str]:
     """Parse structured table JSON response.
 
     Returns:
@@ -167,10 +167,15 @@ def _parse_table_json_response(raw_ocr: str, json_str: str) -> tuple[str, str]:
         and text = semantic summary (for embedding/retrieval).
         Falls back to raw OCR on parse failure.
     """
+    if not json_str:
+        return raw_ocr, raw_ocr
     try:
         data = json.loads(_extract_json_payload(json_str))
     except (json.JSONDecodeError, TypeError):
         logger.warning("Table JSON parse failed, falling back to raw OCR")
+        return raw_ocr, raw_ocr
+
+    if not isinstance(data, dict):
         return raw_ocr, raw_ocr
 
     markdown_table = data.get("markdown_table", "")

@@ -102,7 +102,7 @@ def _build_user_content(
     context: str,
     query: str,
     visual_chunks: list[dict],
-) -> "str | list[dict]":
+) -> str | list[dict]:
     """Build the user message content for the generation LLM.
 
     Returns a plain string when no visual crops are included. Otherwise

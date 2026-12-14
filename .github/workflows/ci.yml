@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [deployment, master, main]
+    branches: [deployment, master, main, "codex/**"]
   pull_request:
 
 jobs:
@@ -15,7 +15,7 @@ jobs:
           python-version: "3.12"
       - run: pip install uv --no-cache-dir
       - run: uv pip install --system --no-cache -e ".[dev]"
-      - run: ruff check src/ tests/ scripts/
+      - run: ruff check src/ tests/ scripts/ community/
       - run: mypy src/
 
   unit-tests:
